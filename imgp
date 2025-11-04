@@ -159,10 +159,6 @@ def start_img_operation(src, config):
     if name.endswith(config.pad) and not config.includeimgp:
         return [0, 0, 0]
 
-    if not should_process_file(src, config):
-        lock_print(src + ': not processed')
-        return [0, 0, 1] # passing 0,0,1 so we can increment count_skipped
-
     try:
         img = Image.open(src)
         _format = img.format
@@ -191,6 +187,10 @@ def start_img_operation(src, config):
         if not str(e).startswith('cannot identify image file'):
             lock_print(e)
         return [0, 0, 0]
+
+    if not should_process_file(src, config):
+        lock_print(src + ': not processed')
+        return [0, 0, 1]  # passing 0,0,1 so we can increment count_skipped
 
     if config.topAlphaRemove is True:
         img = remove_alpha_top(img, src)
