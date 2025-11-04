@@ -75,6 +75,7 @@ class Config:
         self.fill_color = '#ffffff'  # BG color to strip alpha channel
         self.includeKeywords = None
         self.excludeKeywords = None
+        self.topAlphaRemove = False
 
 
 def getres(res):
@@ -189,6 +190,9 @@ def start_img_operation(src, config):
             lock_print(e)
         return [0, 0]
 
+    if config.topAlphaRemove is True:
+        img = remove_alpha_top(img, src)
+
     if config.rotate is not None:
         # Image.rotate(angle, resample=0, expand=0) expand = True means
         # the image will be enlarged to hold the entire rotated image
@@ -236,8 +240,55 @@ def start_img_operation(src, config):
         lock_print(e)
 
 
+def remove_alpha_top(img, src):
+    """ Remove fully transparent rows from the top of an image
+
+        :param img: PIL Image object with alpha channel
+        :return: cropped PIL Image object or original if no alpha channel
+    """
+
+    # Check if image has alpha channel
+    # Convert it to RGBA if it is a palette-based image.
+    if img.mode == 'P':
+        img = img.convert("RGBA")
+    elif img.mode not in ('RGBA', 'LA'):
+        lock_print('%s has no alpha channel. Skipping...\n' % src)
+        return img
+
+    width, height = img.size
+
+    # Get the alpha channel
+    if img.mode == 'RGBA':
+        alpha = img.split()[3]  # Alpha is the 4th channel
+    else:  # LA mode
+        alpha = img.split()[1]  # Alpha is the 2nd channel
+
+    # Find the first row with any non-transparent pixel
+    top_crop = 0
+    for y in range(height):
+        # Get all pixels in this row
+        row_pixels = [alpha.getpixel((x, y)) for x in range(width)]
+
+        # Check if any pixel in this row is non-transparent (alpha > 0)
+        if any(pixel > 0 for pixel in row_pixels):
+            top_crop = y
+            break
+    else:
+        # All rows are transparent, return a 1px height image
+        return img.crop((0, height - 1, width, height))
+
+    # Crop the image if there are transparent rows at the top
+    if top_crop > 0:
+        return img.crop((0, top_crop, width, height))
+
+    return img
+
+
 def resize_image(img, src, config):
-    '''Resize a source image'''
+    """ Resize an image
+        :param img: PIL Image object with alpha channel
+        :return: cropped PIL Image object or original if no alpha channel
+    """
 
     converted = False
     _progressive = config.progressive
@@ -507,6 +558,8 @@ def parse_args(args=None, namespace=None):
            help='processes files that includes the keyword specified here [default: none] [example: -ik "abc,Def"]')
     addarg('-ek', '--excludekeywords', nargs=1, metavar='KEYWORDS',
            help='processes files that excludes the keyword specified here [default: none] [example: -ek "abc,Def"]')
+    addarg('-tar', '--topalpharemove', action='store_true',
+           help='remove top alpha channel from PNG images [default: off]')
 
     # Show help and exit if no arguments
     if len(sys.argv) < 2:
@@ -598,7 +651,6 @@ def main():
     config.eraseexif = args.eraseexif
     config.force = args.force
     config.includeimgp = args.includeimgp
-    config.alphaRemove = args.alpharemove
     config.keep = args.keep
     config.enlarge = args.enlarge
     config.optimal = args.optimize
@@ -621,6 +673,8 @@ def main():
     config.excludeKeywords = None
     if args.excludekeywords:
         config.excludeKeywords = [kw.strip() for kw in args.excludekeywords[0].split(',') if kw.strip()]
+
+    config.topAlphaRemove = args.topalpharemove
 
     pool = Pool()
 
