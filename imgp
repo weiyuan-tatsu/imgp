@@ -44,6 +44,7 @@ count_lowres = 0  # no-op count due to low resolution
 
 class Config:
     '''Configuration object to hold all processing parameters'''
+
     def __init__(self):
         self.HRES = 0  # specified horizontal resolution
         self.VRES = 0  # specified vertical resolution
@@ -72,6 +73,8 @@ class Config:
         self.pad = '_IMGP'  # output file suffix when --overwrite is unused
         self.png_ip = Image.Resampling.LANCZOS  # default interpolation for PNG
         self.fill_color = '#ffffff'  # BG color to strip alpha channel
+        self.includeKeywords = None
+        self.excludeKeywords = None
 
 
 def getres(res):
@@ -123,6 +126,27 @@ def traverse_dir(path, config):
     except OSError as e:
         lock_print(e)
 
+
+def should_process_file(filename, config):
+    '''Check if file should be processed based on include/exclude keywords
+
+    :param filename: name of the file to check
+    :param config: Config object with includekeyword and excludekeyword lists
+    :return: True if file should be processed, False otherwise
+    '''
+    # Check exclude keywords first (faster to reject)
+    if config.excludeKeywords:
+        if any(keyword in filename for keyword in config.excludeKeywords):
+            return False
+
+    # Check include keywords (if specified, filename must match at least one)
+    if config.includeKeywords:
+        if not any(keyword in filename for keyword in config.includeKeywords):
+            return False
+
+    return True
+
+
 def start_img_operation(src, config):
     # Start image operation
 
@@ -130,7 +154,11 @@ def start_img_operation(src, config):
     _progressive = config.progressive
     name, ext = os.path.splitext(src)
     if name.endswith(config.pad) and not config.includeimgp:
-        return
+        return [0, 1]
+
+    if not should_process_file(src, config):
+        lock_print(src + ': not processed')
+        return [0, 1]
 
     try:
         img = Image.open(src)
@@ -139,7 +167,7 @@ def start_img_operation(src, config):
         if _format not in ['JPEG', 'PNG', 'MPO']:
             if config.debug:
                 lock_print(src + ': not JPEG/PNG/MPO. format: ' + _format)
-            return
+            return [0, 1]
 
         try:
             if _format == 'JPEG' and not _progressive and img.info['progressive']:
@@ -159,7 +187,7 @@ def start_img_operation(src, config):
     except OSError as e:
         if not str(e).startswith('cannot identify image file'):
             lock_print(e)
-        return
+        return [0, 1]
 
     if config.rotate is not None:
         # Image.rotate(angle, resample=0, expand=0) expand = True means
@@ -204,6 +232,7 @@ def start_img_operation(src, config):
     except OSError as e:
         lock_print(e)
 
+
 def resize_image(img, src, config):
     '''Resize a source image'''
 
@@ -239,7 +268,7 @@ def resize_image(img, src, config):
         _vres = round(vres * shrink_factor)
 
         if config.debug:
-            lock_print(f"{img_mp} * {shrink_factor} → {_hres}x{_vres} ({_hres*_vres/1e6}MP)")
+            lock_print(f"{img_mp} * {shrink_factor} → {_hres}x{_vres} ({_hres * _vres / 1e6}MP)")
 
         img = img.resize((_hres, _vres), antialias)
         if config.debug:
@@ -250,13 +279,13 @@ def resize_image(img, src, config):
             _hres = hres
             _vres = vres
         else:
-            _hres = hres * config.scale/float(100)
+            _hres = hres * config.scale / float(100)
             # use custom round()
             if _hres >= int(_hres) + .5:
                 _hres = _hres + 1
             _hres = int(_hres)
 
-            _vres = vres * config.scale/float(100)
+            _vres = vres * config.scale / float(100)
             if _vres >= int(_vres) + .5:
                 _vres = _vres + 1
             _vres = int(_vres)
@@ -272,7 +301,7 @@ def resize_image(img, src, config):
                     lock_print('%s has lesser hres\n' % src)
                 return img
 
-            hratio = config.HRES/float(hres)
+            hratio = config.HRES / float(hres)
             target_vres = vres * hratio
             if target_vres >= int(target_vres) + .5:
                 target_vres = target_vres + 1
@@ -288,7 +317,7 @@ def resize_image(img, src, config):
                     lock_print('%s has lesser vres\n' % src)
                 return img
 
-            vratio = config.VRES/float(vres)
+            vratio = config.VRES / float(vres)
             target_hres = hres * vratio
             if target_hres >= int(target_hres) + .5:
                 target_hres = target_hres + 1
@@ -308,8 +337,8 @@ def resize_image(img, src, config):
             lock_print('resize_image: brute force res to [%dx%d]' % (config.HRES, config.VRES))
 
     elif config.adapt:
-        ratio_img = float(hres/vres)
-        ratio_target = float(config.HRES/config.VRES)
+        ratio_img = float(hres / vres)
+        ratio_target = float(config.HRES / config.VRES)
 
         if (ratio_target >= 1 and ratio_img > 1) or (ratio_target < 1 and ratio_img >= 1):
             # same orientation (H >= V and h > v) or
@@ -320,7 +349,7 @@ def resize_image(img, src, config):
                 return img
 
             if config.HRES != hres:
-                hratio = config.HRES/float(hres)
+                hratio = config.HRES / float(hres)
                 target_vres = vres * hratio
                 if target_vres >= int(target_vres) + .5:
                     target_vres = target_vres + 1
@@ -338,7 +367,7 @@ def resize_image(img, src, config):
                 return img
 
             if config.VRES != vres:
-                vratio = config.VRES/float(vres)
+                vratio = config.VRES / float(vres)
                 target_hres = hres * vratio
                 if target_hres >= int(target_hres) + .5:
                     target_hres = target_hres + 1
@@ -349,8 +378,8 @@ def resize_image(img, src, config):
                     lock_print('resize_image: hres adapted %dx%d' % (target_hres, config.VRES))
 
     else:
-        ratio_img = float(hres/vres)
-        ratio_target = float(config.HRES/config.VRES)
+        ratio_img = float(hres / vres)
+        ratio_target = float(config.HRES / config.VRES)
 
         if ratio_img >= ratio_target:
             if not config.enlarge and config.HRES > hres:
@@ -359,7 +388,7 @@ def resize_image(img, src, config):
                 return img
 
             # re-sample as per target horizontal resolution
-            hratio = config.HRES/float(hres)
+            hratio = config.HRES / float(hres)
             target_vres = vres * hratio
             if target_vres >= int(target_vres) + .5:
                 target_vres = target_vres + 1
@@ -375,7 +404,7 @@ def resize_image(img, src, config):
                 return img
 
             # re-sample as per target vertical resolution
-            vratio = config.VRES/float(vres)
+            vratio = config.VRES / float(vres)
             target_hres = hres * vratio
             if target_hres >= int(target_hres) + .5:
                 target_hres = target_hres + 1
@@ -386,6 +415,7 @@ def resize_image(img, src, config):
                 lock_print('resize_image: hres calculated %dx%d' % (target_hres, config.VRES))
 
     return img
+
 
 class ExtendedArgumentParser(argparse.ArgumentParser):
     '''Extend classic argument parser'''
@@ -470,6 +500,10 @@ def parse_args(args=None, namespace=None):
            help='enable debug logs [default: off]')
     addarg('keywords', nargs='*', metavar='PATH',
            help='source file or dir [default: current dir]')
+    addarg('-ik', '--includekeywords', nargs=1, metavar='KEYWORDS',
+           help='processes files that includes the keyword specified here [default: none] [example: -ik "abc,Def"]')
+    addarg('-ek', '--excludekeywords', nargs=1, metavar='KEYWORDS',
+           help='processes files that excludes the keyword specified here [default: none] [example: -ek "abc,Def"]')
 
     # Show help and exit if no arguments
     if len(sys.argv) < 2:
@@ -576,6 +610,14 @@ def main():
     config.debug = args.debug
     if args.nearest:
         config.png_ip = PIL.Image.Resampling.NEAREST
+
+    config.includeKeywords = None
+    if args.includekeywords:
+        config.includeKeywords = [kw.strip() for kw in args.includekeywords[0].split(',') if kw.strip()]
+
+    config.excludeKeywords = None
+    if args.excludekeywords:
+        config.excludeKeywords = [kw.strip() for kw in args.excludekeywords[0].split(',') if kw.strip()]
 
     pool = Pool()
 
