@@ -154,11 +154,11 @@ def start_img_operation(src, config):
     _progressive = config.progressive
     name, ext = os.path.splitext(src)
     if name.endswith(config.pad) and not config.includeimgp:
-        return [0, 1]
+        return [0, 0]
 
     if not should_process_file(src, config):
         lock_print(src + ': not processed')
-        return [0, 1]
+        return [0, 0]
 
     try:
         img = Image.open(src)
@@ -167,7 +167,7 @@ def start_img_operation(src, config):
         if _format not in ['JPEG', 'PNG', 'MPO']:
             if config.debug:
                 lock_print(src + ': not JPEG/PNG/MPO. format: ' + _format)
-            return [0, 1]
+            return [0, 0]
 
         try:
             if _format == 'JPEG' and not _progressive and img.info['progressive']:
@@ -187,14 +187,17 @@ def start_img_operation(src, config):
     except OSError as e:
         if not str(e).startswith('cannot identify image file'):
             lock_print(e)
-        return [0, 1]
+        return [0, 0]
 
     if config.rotate is not None:
         # Image.rotate(angle, resample=0, expand=0) expand = True means
         # the image will be enlarged to hold the entire rotated image
         img = img.rotate(-config.rotate, 0, True)
 
-    img = resize_image(img, src, config)
+    resized_img = resize_image(img, src, config)
+    if resized_img is None:
+        return [0, 1]
+    img = resized_img
 
     # Start save operation
     stats = ''
@@ -299,7 +302,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.HRES > hres:
                 if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
-                return img
+                return None
 
             hratio = config.HRES / float(hres)
             target_vres = vres * hratio
@@ -315,7 +318,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.VRES > vres:
                 if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
-                return img
+                return None
 
             vratio = config.VRES / float(vres)
             target_hres = hres * vratio
@@ -346,7 +349,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.HRES > hres:
                 if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
-                return img
+                return None
 
             if config.HRES != hres:
                 hratio = config.HRES / float(hres)
@@ -364,7 +367,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.VRES > vres:
                 if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
-                return img
+                return None
 
             if config.VRES != vres:
                 vratio = config.VRES / float(vres)
@@ -385,7 +388,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.HRES > hres:
                 if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
-                return img
+                return None
 
             # re-sample as per target horizontal resolution
             hratio = config.HRES / float(hres)
@@ -401,7 +404,7 @@ def resize_image(img, src, config):
             if not config.enlarge and config.VRES > vres:
                 if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
-                return img
+                return None
 
             # re-sample as per target vertical resolution
             vratio = config.VRES / float(vres)
