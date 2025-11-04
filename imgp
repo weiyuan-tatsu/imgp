@@ -33,34 +33,6 @@ from PIL import Image, ImageFile
 if not hasattr(PIL.Image, 'Resampling'):  # Pillow<9.0
     PIL.Image.Resampling = PIL.Image
 
-# Globals
-HRES = 0  # specified horizontal resolution
-VRES = 0  # specified vertical resolution
-megapixel = None  # specified megapixel target
-scale = None  # specified scale in percentage
-rotate = None  # specified rotation in degree
-adapt = False  # use adaptive resolution
-convert = False  # convert PNG to JPG
-hidden = False  # process hidden files
-eraseexif = False  # erase EXIF metadata
-progressive = False  # save as a progressive image
-force = False  # forced to exact specified resolution
-includeimgp = False  # process _IMGP files
-keep = False  # ignore images with matching hres or vres
-minH = 0  # min horizontal resolution to convert
-minV = 0  # min vertical resolution to convert
-enlarge = False  # enlarge images with smaller hres or vres
-optimal = False  # apply PIL library optimization when saving
-mute = False  # suppress additional information
-recurse = False  # recursively process subdirectories
-size = 1024  # min byte size to process an image
-qual = 75  # the default value of quality factor
-overwrite = False  # remove source images
-debug = False  # enable debug information
-no_res_opt = False  # --res is not specified
-pad = '_IMGP'  # output file suffix when --overwrite is unused
-png_ip = Image.Resampling.LANCZOS  # default interpolation for PNG
-fill_color = '#ffffff'  # BG color to strip alpha channel
 _VERSION_ = '2.9'  # current program version
 
 # Globals for multiprocessing
@@ -68,6 +40,38 @@ pool = None
 lock = Lock()
 count = 0  # successful conversion count
 count_lowres = 0  # no-op count due to low resolution
+
+
+class Config:
+    '''Configuration object to hold all processing parameters'''
+    def __init__(self):
+        self.HRES = 0  # specified horizontal resolution
+        self.VRES = 0  # specified vertical resolution
+        self.megapixel = None  # specified megapixel target
+        self.scale = None  # specified scale in percentage
+        self.rotate = None  # specified rotation in degree
+        self.adapt = False  # use adaptive resolution
+        self.convert = False  # convert PNG to JPG
+        self.hidden = False  # process hidden files
+        self.eraseexif = False  # erase EXIF metadata
+        self.progressive = False  # save as a progressive image
+        self.force = False  # forced to exact specified resolution
+        self.includeimgp = False  # process _IMGP files
+        self.keep = False  # ignore images with matching hres or vres
+        self.minH = 0  # min horizontal resolution to convert
+        self.minV = 0  # min vertical resolution to convert
+        self.enlarge = False  # enlarge images with smaller hres or vres
+        self.optimal = False  # apply PIL library optimization when saving
+        self.mute = False  # suppress additional information
+        self.recurse = False  # recursively process subdirectories
+        self.size = 1024  # min byte size to process an image
+        self.qual = 75  # the default value of quality factor
+        self.overwrite = False  # remove source images
+        self.debug = False  # enable debug information
+        self.no_res_opt = False  # --res is not specified
+        self.pad = '_IMGP'  # output file suffix when --overwrite is unused
+        self.png_ip = Image.Resampling.LANCZOS  # default interpolation for PNG
+        self.fill_color = '#ffffff'  # BG color to strip alpha channel
 
 
 def getres(res):
@@ -98,38 +102,38 @@ def cb(data):
         count_lowres += data[1]
 
 
-def traverse_dir(path):
+def traverse_dir(path, config):
     '''Traverse a directory recursively'''
 
     try:
         for entry in os.scandir(path):
             # Add check for hidden here
-            if not hidden and entry.name.startswith('.'):
+            if not config.hidden and entry.name.startswith('.'):
                 continue
 
             if entry.is_dir(follow_symlinks=False):
-                if recurse:
+                if config.recurse:
                     if not os.access(entry.path, os.W_OK | os.X_OK):
                         lock_print(entry.path + ': no permission')
                         continue
-                    traverse_dir(entry.path)
+                    traverse_dir(entry.path, config)
             elif (entry.is_file(follow_symlinks=False) and
-                  entry.stat().st_size >= size):
-                if rotate is not None:
-                    pool.apply_async(rotate_image, args=(entry.path,), callback=cb)
+                  entry.stat().st_size >= config.size):
+                if config.rotate is not None:
+                    pool.apply_async(rotate_image, args=(entry.path, config), callback=cb)
                 else:
-                    pool.apply_async(resize_image, args=(entry.path,), callback=cb)
+                    pool.apply_async(resize_image, args=(entry.path, config), callback=cb)
     except OSError as e:
         lock_print(e)
 
 
-def rotate_image(src):
+def rotate_image(src, config):
     '''Rotate a source image'''
 
     converted = False
-    _progressive = progressive
+    _progressive = config.progressive
     name, ext = os.path.splitext(src)
-    if name.endswith(pad) and not includeimgp:
+    if name.endswith(config.pad) and not config.includeimgp:
         return
 
     try:
@@ -137,20 +141,20 @@ def rotate_image(src):
         _format = img.format
 
         if _format not in ['JPEG', 'PNG', 'MPO']:
-            if debug:
+            if config.debug:
                 lock_print(src + ': not JPEG/PNG/MPO. format: ' + _format)
             return
 
         try:
             if _format == 'JPEG' and not _progressive and img.info['progressive']:
-                if debug:
+                if config.debug:
                     lock_print('resize_image: progressive')
                 _progressive = True
         except Exception:
             pass
 
         try:
-            if eraseexif:
+            if config.eraseexif:
                 exifdata = b''
             else:
                 exifdata = img.info['exif']
@@ -163,19 +167,19 @@ def rotate_image(src):
 
     # Image.rotate(angle, resample=0, expand=0) expand = True means
     # the image will be enlarged to hold the entire rotated image
-    img = img.rotate(-rotate, 0, True)
+    img = img.rotate(-config.rotate, 0, True)
 
-    if not mute:
+    if not config.mute:
         stats = src + '\n%ld bytes ->' % os.path.getsize(src)
 
-    if overwrite:
+    if config.overwrite:
         suffix = ''
     else:
-        suffix = pad
+        suffix = config.pad
 
-    if convert and _format == 'PNG':
+    if config.convert and _format == 'PNG':
         if img.mode in ('RGBA', 'LA'):
-            background = Image.new(img.mode.rstrip('A'), img.size, fill_color)
+            background = Image.new(img.mode.rstrip('A'), img.size, config.fill_color)
             background.paste(img, img.split()[-1])
             img = background
         elif img.mode == "P":
@@ -187,12 +191,12 @@ def rotate_image(src):
         dest = name + suffix + ext
 
     try:
-        img.save(dest, _format, quality=qual, optimize=optimal, exif=exifdata, progressive=_progressive)
+        img.save(dest, _format, quality=config.qual, optimize=config.optimal, exif=exifdata, progressive=_progressive)
 
-        if not mute:
+        if not config.mute:
             lock_print('%s %ld bytes\n' % (stats, os.path.getsize(dest)))
 
-        if overwrite and converted:
+        if config.overwrite and converted:
             os.remove(src)
 
         return [1, 0]
@@ -200,13 +204,13 @@ def rotate_image(src):
         lock_print(e)
 
 
-def resize_image(src):
+def resize_image(src, config):
     '''Resize a source image'''
 
     converted = False
-    _progressive = progressive
+    _progressive = config.progressive
     name, ext = os.path.splitext(src)
-    if name.endswith(pad) and not includeimgp:
+    if name.endswith(config.pad) and not config.includeimgp:
         return
 
     try:
@@ -214,32 +218,32 @@ def resize_image(src):
         _format = img.format
 
         if _format not in ['JPEG', 'PNG', 'MPO']:
-            if debug:
+            if config.debug:
                 lock_print(src + ': not JPEG/PNG/MPO. format: ' + _format)
             return
 
         # check if convert or progressive is specified without any resolution option
-        if no_res_opt:
-            if convert and _format != 'PNG':
-                if debug:
+        if config.no_res_opt:
+            if config.convert and _format != 'PNG':
+                if config.debug:
                     lock_print('resize_image: cannot convert non-PNG')
                 return
 
-            if progressive and _format not in ['JPEG', 'MPO']:
-                if debug:
+            if config.progressive and _format not in ['JPEG', 'MPO']:
+                if config.debug:
                     lock_print('resize_image: cannot make non-JPEG/MPO progressive')
                 return
 
         try:
             if _format == 'JPEG' and not _progressive and img.info['progressive']:
-                if debug:
+                if config.debug:
                     lock_print('resize_image: progressive')
                 _progressive = True
         except Exception:
             pass
 
         try:
-            if eraseexif:
+            if config.eraseexif:
                 exifdata = b''
             else:
                 exifdata = img.info['exif']
@@ -253,188 +257,188 @@ def resize_image(src):
     hres, vres = img.size
     ImageFile.MAXBLOCK = hres * vres
 
-    antialias = png_ip if _format == 'PNG' else Image.Resampling.LANCZOS
+    antialias = config.png_ip if _format == 'PNG' else Image.Resampling.LANCZOS
 
-    if hres < minH or vres < minV:
-        if debug:
+    if hres < config.minH or vres < config.minV:
+        if config.debug:
             lock_print('resize_image: hres < minH or vres < minV')
         return
 
-    if keep and (HRES == hres or VRES == vres or scale == 100):
-        if progressive and _format not in ['JPEG', 'MPO']:
+    if config.keep and (config.HRES == hres or config.VRES == vres or config.scale == 100):
+        if config.progressive and _format not in ['JPEG', 'MPO']:
             return
 
-        if convert and _format != 'PNG':
+        if config.convert and _format != 'PNG':
             return
 
-    elif megapixel:
+    elif config.megapixel:
         img_mp = hres * vres / 1e6
 
-        shrink_factor = math.sqrt(megapixel / img_mp)
-        if shrink_factor >= 1 and not enlarge:
+        shrink_factor = math.sqrt(config.megapixel / img_mp)
+        if shrink_factor >= 1 and not config.enlarge:
             return
 
         _hres = round(hres * shrink_factor)
         _vres = round(vres * shrink_factor)
 
-        if debug:
+        if config.debug:
             lock_print(f"{img_mp} * {shrink_factor} → {_hres}x{_vres} ({_hres*_vres/1e6}MP)")
 
         img = img.resize((_hres, _vres), antialias)
-        if debug:
+        if config.debug:
             lock_print('resize_image: scaled to [%dx%d]' % (_hres, _vres))
 
-    elif scale:
-        if scale == 100:
+    elif config.scale:
+        if config.scale == 100:
             _hres = hres
             _vres = vres
         else:
-            _hres = hres * scale/float(100)
+            _hres = hres * config.scale/float(100)
             # use custom round()
             if _hres >= int(_hres) + .5:
                 _hres = _hres + 1
             _hres = int(_hres)
 
-            _vres = vres * scale/float(100)
+            _vres = vres * config.scale/float(100)
             if _vres >= int(_vres) + .5:
                 _vres = _vres + 1
             _vres = int(_vres)
 
         img = img.resize((_hres, _vres), antialias)
-        if debug:
+        if config.debug:
             lock_print('resize_image: scaled to [%dx%d]' % (_hres, _vres))
 
-    elif HRES == 0 or VRES == 0:
-        if HRES:
-            if not enlarge and HRES > hres:
-                if not mute:
+    elif config.HRES == 0 or config.VRES == 0:
+        if config.HRES:
+            if not config.enlarge and config.HRES > hres:
+                if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
                 return [0, 1]
 
-            hratio = HRES/float(hres)
+            hratio = config.HRES/float(hres)
             target_vres = vres * hratio
             if target_vres >= int(target_vres) + .5:
                 target_vres = target_vres + 1
             target_vres = int(target_vres)
 
-            img = img.resize((HRES, target_vres), antialias)
-            if debug:
-                lock_print('resize_image: 0 vres %dx%d' % (HRES, target_vres))
+            img = img.resize((config.HRES, target_vres), antialias)
+            if config.debug:
+                lock_print('resize_image: 0 vres %dx%d' % (config.HRES, target_vres))
 
-        if VRES:
-            if not enlarge and VRES > vres:
-                if not mute:
+        if config.VRES:
+            if not config.enlarge and config.VRES > vres:
+                if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
                 return [0, 1]
 
-            vratio = VRES/float(vres)
+            vratio = config.VRES/float(vres)
             target_hres = hres * vratio
             if target_hres >= int(target_hres) + .5:
                 target_hres = target_hres + 1
             target_hres = int(target_hres)
 
-            img = img.resize((target_hres, VRES), antialias)
-            if debug:
-                lock_print('resize_image: 0 hres %dx%d' % (target_hres, VRES))
+            img = img.resize((target_hres, config.VRES), antialias)
+            if config.debug:
+                lock_print('resize_image: 0 hres %dx%d' % (target_hres, config.VRES))
 
-    elif HRES == hres and VRES == vres:
-        if debug:
-            lock_print('resize_image: same res [%dx%d]' % (HRES, VRES))
+    elif config.HRES == hres and config.VRES == vres:
+        if config.debug:
+            lock_print('resize_image: same res [%dx%d]' % (config.HRES, config.VRES))
 
-    elif force:
-        img = img.resize((HRES, VRES), antialias)
-        if debug:
-            lock_print('resize_image: brute force res to [%dx%d]' % (HRES, VRES))
+    elif config.force:
+        img = img.resize((config.HRES, config.VRES), antialias)
+        if config.debug:
+            lock_print('resize_image: brute force res to [%dx%d]' % (config.HRES, config.VRES))
 
-    elif adapt:
+    elif config.adapt:
         ratio_img = float(hres/vres)
-        ratio_target = float(HRES/VRES)
+        ratio_target = float(config.HRES/config.VRES)
 
         if (ratio_target >= 1 and ratio_img > 1) or (ratio_target < 1 and ratio_img >= 1):
             # same orientation (H >= V and h > v) or
             # cross orientation (H < V and h >= v)
-            if not enlarge and HRES > hres:
-                if not mute:
+            if not config.enlarge and config.HRES > hres:
+                if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
                 return [0, 1]
 
-            if HRES != hres:
-                hratio = HRES/float(hres)
+            if config.HRES != hres:
+                hratio = config.HRES/float(hres)
                 target_vres = vres * hratio
                 if target_vres >= int(target_vres) + .5:
                     target_vres = target_vres + 1
                 target_vres = int(target_vres)
 
-                img = img.resize((HRES, target_vres), antialias)
-                if debug:
-                    lock_print('resize_image: vres adapted %dx%d' % (HRES, target_vres))
+                img = img.resize((config.HRES, target_vres), antialias)
+                if config.debug:
+                    lock_print('resize_image: vres adapted %dx%d' % (config.HRES, target_vres))
         elif (ratio_target < 1 and ratio_img < 1) or (ratio_target >= 1 and ratio_img <= 1):
             # same orientation (H < V and h < v) or
             # cross orientation (H >= V and h <= v)
-            if not enlarge and VRES > vres:
-                if not mute:
+            if not config.enlarge and config.VRES > vres:
+                if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
                 return [0, 1]
 
-            if VRES != vres:
-                vratio = VRES/float(vres)
+            if config.VRES != vres:
+                vratio = config.VRES/float(vres)
                 target_hres = hres * vratio
                 if target_hres >= int(target_hres) + .5:
                     target_hres = target_hres + 1
                 target_hres = int(target_hres)
 
-                img = img.resize((target_hres, VRES), antialias)
-                if debug:
-                    lock_print('resize_image: hres adapted %dx%d' % (target_hres, VRES))
+                img = img.resize((target_hres, config.VRES), antialias)
+                if config.debug:
+                    lock_print('resize_image: hres adapted %dx%d' % (target_hres, config.VRES))
 
     else:
         ratio_img = float(hres/vres)
-        ratio_target = float(HRES/VRES)
+        ratio_target = float(config.HRES/config.VRES)
 
         if ratio_img >= ratio_target:
-            if not enlarge and HRES > hres:
-                if not mute:
+            if not config.enlarge and config.HRES > hres:
+                if not config.mute:
                     lock_print('%s has lesser hres\n' % src)
                 return [0, 1]
 
             # re-sample as per target horizontal resolution
-            hratio = HRES/float(hres)
+            hratio = config.HRES/float(hres)
             target_vres = vres * hratio
             if target_vres >= int(target_vres) + .5:
                 target_vres = target_vres + 1
             target_vres = int(target_vres)
 
-            img = img.resize((HRES, target_vres), antialias)
-            if debug:
-                lock_print('resize_image: vres calculated %dx%d' % (HRES, target_vres))
+            img = img.resize((config.HRES, target_vres), antialias)
+            if config.debug:
+                lock_print('resize_image: vres calculated %dx%d' % (config.HRES, target_vres))
         else:
-            if not enlarge and VRES > vres:
-                if not mute:
+            if not config.enlarge and config.VRES > vres:
+                if not config.mute:
                     lock_print('%s has lesser vres\n' % src)
                 return [0, 1]
 
             # re-sample as per target vertical resolution
-            vratio = VRES/float(vres)
+            vratio = config.VRES/float(vres)
             target_hres = hres * vratio
             if target_hres >= int(target_hres) + .5:
                 target_hres = target_hres + 1
             target_hres = int(target_hres)
 
-            img = img.resize((target_hres, VRES), antialias)
-            if debug:
-                lock_print('resize_image: hres calculated %dx%d' % (target_hres, VRES))
+            img = img.resize((target_hres, config.VRES), antialias)
+            if config.debug:
+                lock_print('resize_image: hres calculated %dx%d' % (target_hres, config.VRES))
 
-    if not mute:
+    if not config.mute:
         stats = src + '\n%dx%d -> %dx%d\n%ld bytes ->' % (hres, vres, img.size[0], img.size[1], os.path.getsize(src))
 
-    if overwrite:
+    if config.overwrite:
         suffix = ''
     else:
-        suffix = pad
+        suffix = config.pad
 
-    if convert and _format == 'PNG':
+    if config.convert and _format == 'PNG':
         if img.mode in ('RGBA', 'LA'):
-            background = Image.new(img.mode.rstrip('A'), img.size, fill_color)
+            background = Image.new(img.mode.rstrip('A'), img.size, config.fill_color)
             background.paste(img, img.split()[-1])
             img = background
         elif img.mode == "P":
@@ -446,12 +450,12 @@ def resize_image(src):
         dest = name + suffix + ext
 
     try:
-        img.save(dest, _format, quality=qual, optimize=optimal, exif=exifdata, progressive=_progressive)
+        img.save(dest, _format, quality=config.qual, optimize=config.optimal, exif=exifdata, progressive=_progressive)
 
-        if not mute:
+        if not config.mute:
             lock_print('%s %ld bytes\n' % (stats, os.path.getsize(dest)))
 
-        if overwrite and converted:
+        if config.overwrite and converted:
             os.remove(src)
 
         return [1, 0]
@@ -531,11 +535,11 @@ def parse_args(args=None, namespace=None):
     addarg('-P', '--progressive', action='store_true',
            help='save JPEG images as progressive [default: off]')
     addarg('-q', '--quality', type=int, metavar='N', choices=range(1, 96),
-           help=f'quality factor (N=1-95, JPEG only) [default: {qual}]')
+           help=f'quality factor (N=1-95, JPEG only) [default: 75]')
     addarg('-r', '--recurse', action='store_true',
            help='process non-symbolic dirs recursively [default: off]')
     addarg('-s', '--size', type=int, metavar='byte',
-           help=f'minimum size to process an image [default: {size}]')
+           help=f'minimum size to process an image [default: 1024]')
     addarg('-w', '--overwrite', action='store_true',
            help='overwrite source images [default: off]')
     addarg('-d', '--debug', action='store_true',
@@ -552,12 +556,13 @@ def parse_args(args=None, namespace=None):
 
 
 def main():
-    global HRES, VRES, megapixel, scale, rotate, adapt, convert, hidden, eraseexif, force, \
-           includeimgp, keep, enlarge, optimal, progressive, mute, recurse, size, \
-           qual, overwrite, debug, no_res_opt, pool, count, png_ip, minH, minV
+    global pool, count
 
     init_time = time.time()  # profile the total time taken
     args = parse_args()
+
+    # Create configuration object
+    config = Config()
 
     if args.rotate is not None and args.res is not None:
         print('options --rotate and --res cannot be used together')
@@ -565,51 +570,51 @@ def main():
 
     if args.res is not None:
         if 'x' in args.res[0]:
-            HRES, VRES = getres(args.res[0])
-            if HRES == 0 and VRES == 0:
+            config.HRES, config.VRES = getres(args.res[0])
+            if config.HRES == 0 and config.VRES == 0:
                 print('-ve values not allowed in --res, '
                       'hres and vres cannot be 0 together')
                 return
         elif args.res[0].upper().endswith("MP"):
             try:
-                megapixel = float(args.res[0].upper().rstrip("MP"))
+                config.megapixel = float(args.res[0].upper().rstrip("MP"))
             except ValueError:
                 print(f'failed parsing megapixel value from "{args.res[0]}"')
                 return
         else:
             try:
-                scale = int(args.res[0].rstrip("%"))
+                config.scale = int(args.res[0].rstrip("%"))
 
-                if scale <= 0:
+                if config.scale <= 0:
                     print('scale should be > 0%')
                     return
-                if scale > 100 and not args.enlarge:
+                if config.scale > 100 and not args.enlarge:
                     print('use --enlarge to scale > 100%')
                     return
             except ValueError:
                 print(f'invalid value for --res: "{args.res[0]}"')
                 return
     elif args.rotate is not None:
-        rotate = args.rotate % 360
-        if not rotate:
+        config.rotate = args.rotate % 360
+        if not config.rotate:
             print('cannot rotate by 0 degree')
             return
     elif args.convert or args.progressive or args.optimize:
-        no_res_opt = True
-        scale = 100
+        config.no_res_opt = True
+        config.scale = 100
     else:
         print('missing image transformation')
         return
 
     if args.minres is not None:
         if 'x' in args.minres[0]:
-            minH, minV = getres(args.minres[0])
-            if minH == 0 or minV == 0:
+            config.minH, config.minV = getres(args.minres[0])
+            if config.minH == 0 or config.minV == 0:
                 print('-ve values not allowed in --minres, '
                       'H or V cannot be 0')
                 return
         else:
-            if scale is not None:
+            if config.scale is not None:
                 print('both --res and --minres cannot be in percentage')
                 return
 
@@ -620,32 +625,32 @@ def main():
                     print('--minres should be > 0%')
                     return
 
-                minH = (HRES * minscale) / 100
-                minV = (VRES * minscale) / 100
+                config.minH = (config.HRES * minscale) / 100
+                config.minV = (config.VRES * minscale) / 100
             except Exception:
                 print('invalid value for --minres')
                 return
 
-    adapt = args.adapt
-    convert = args.convert
-    hidden = args.hidden
-    eraseexif = args.eraseexif
-    force = args.force
-    includeimgp = args.includeimgp
-    keep = args.keep
-    enlarge = args.enlarge
-    optimal = args.optimize
-    progressive = args.progressive
-    mute = args.mute
-    recurse = args.recurse
+    config.adapt = args.adapt
+    config.convert = args.convert
+    config.hidden = args.hidden
+    config.eraseexif = args.eraseexif
+    config.force = args.force
+    config.includeimgp = args.includeimgp
+    config.keep = args.keep
+    config.enlarge = args.enlarge
+    config.optimal = args.optimize
+    config.progressive = args.progressive
+    config.mute = args.mute
+    config.recurse = args.recurse
     if args.size is not None:
-        size = args.size
+        config.size = args.size
     if args.quality is not None:
-        qual = args.quality
-    overwrite = args.overwrite
-    debug = args.debug
+        config.qual = args.quality
+    config.overwrite = args.overwrite
+    config.debug = args.debug
     if args.nearest:
-        png_ip = PIL.Image.Resampling.NEAREST
+        config.png_ip = PIL.Image.Resampling.NEAREST
 
     pool = Pool()
 
@@ -653,24 +658,24 @@ def main():
         if not os.path.exists(path):
             print('%s does not exist' % path)
         elif os.path.isdir(path):
-            traverse_dir(path)
-        elif args.rotate is not None:
-            if rotate_image(path):
+            traverse_dir(path, config)
+        elif config.rotate is not None:
+            if rotate_image(path, config):
                 count += 1
         else:
-            if resize_image(path):
+            if resize_image(path, config):
                 count += 1
 
     # Process current directory if PATH is unspecified
     if len(args.keywords) == 0:
-        if not mute:
+        if not config.mute:
             print('Source omitted. Processing current directory...\n')
-        traverse_dir('.')
+        traverse_dir('.', config)
 
     pool.close()
     pool.join()
 
-    if not mute:
+    if not config.mute:
         # Show number of images converted
         if count:
             print('%s images processed in %.4f seconds.' % (count, time.time() - init_time))
